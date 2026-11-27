@@ -95,17 +95,9 @@ async function fetchDataGovPsi(dateStr?: string): Promise<DataGovPsiResponse> {
     targetUrl.searchParams.set('date', dateStr);
   }
 
-  const headers: Record<string, string> = {
-    Accept: 'application/json',
-  };
-  const apiKey = process.env.DATA_GOV_SG_API_KEY?.trim();
-  if (apiKey) {
-    headers['x-api-key'] = apiKey;
-  }
-
   const upstream = await fetch(targetUrl.toString(), {
     method: 'GET',
-    headers,
+    headers: { Accept: 'application/json' },
     signal: AbortSignal.timeout(8000),
   });
 

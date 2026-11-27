@@ -52,15 +52,9 @@ export default async function handler(
   let upstreamReachable: boolean | undefined;
   if (probeUpstream) {
     try {
-      const headers: Record<string, string> = { Accept: 'application/json' };
-      const apiKey = process.env.DATA_GOV_SG_API_KEY?.trim();
-      if (apiKey) {
-        headers['x-api-key'] = apiKey;
-      }
-
       const upstreamRes = await fetch(DATA_GOV_SG_PSI_ENDPOINT, {
         method: 'GET',
-        headers,
+        headers: { Accept: 'application/json' },
         signal: AbortSignal.timeout(5000),
       });
       upstreamReachable = upstreamRes.ok;
