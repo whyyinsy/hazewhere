@@ -1,0 +1,6 @@
+{
+  "name": "SG HazeWatch",
+  "description": "Singapore regional 24-hour PSI, PM2.5, and air quality monitoring dashboard.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
