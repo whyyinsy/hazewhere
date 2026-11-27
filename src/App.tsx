@@ -1,5 +1,5 @@
 import { Code2, RefreshCw } from 'lucide-react';
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ApiAdapterModal } from './components/ApiAdapterModal';
 import { HealthAdvisorySection } from './components/HealthAdvisorySection';
 import { PollutantTable } from './components/PollutantTable';
@@ -8,18 +8,56 @@ import { SingaporeMap } from './components/SingaporeMap';
 import { TopBar } from './components/TopBar';
 import { TrendChart } from './components/TrendChart';
 import { PSI_SCENARIOS } from './data/mockPsiScenarios';
-import { SelectedZone } from './types/airQuality';
+import { fetchLivePsiScenario } from './services/psiService';
+import { PsiScenario, SelectedZone } from './types/airQuality';
 import { buildCsvReport, classifyPsiBand, REGION_ORDER } from './utils/psiBands';
 
 export default function App() {
-  const [scenarioId, setScenarioId] = useState<string>(PSI_SCENARIOS[1].id);
+  const [sourceMode, setSourceMode] = useState<'live' | string>('live');
+  const [liveScenario, setLiveScenario] = useState<PsiScenario | null>(null);
+  const [isLoadingLive, setIsLoadingLive] = useState<boolean>(true);
+  const [liveError, setLiveError] = useState<string | null>(null);
+
   const [selectedZone, setSelectedZone] = useState<SelectedZone>('national');
   const [mapMetric, setMapMetric] = useState<'psi' | 'pm25'>('psi');
   const [lastRefreshedNote, setLastRefreshedNote] = useState<string | null>(null);
   const [isApiModalOpen, setIsApiModalOpen] = useState(false);
 
-  const scenario =
-    PSI_SCENARIOS.find((s) => s.id === scenarioId) ?? PSI_SCENARIOS[0];
+  const loadLivePsi = useCallback(async () => {
+    setIsLoadingLive(true);
+    setLiveError(null);
+    try {
+      const live = await fetchLivePsiScenario();
+      setLiveScenario(live);
+      const now = new Date().toLocaleTimeString('en-SG', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false,
+      });
+      setLastRefreshedNote(`Synced via /api/psi at ${now} SGT`);
+    } catch (err) {
+      setLiveError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to load live PSI data from /api/psi.'
+      );
+    } finally {
+      setIsLoadingLive(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadLivePsi();
+  }, [loadLivePsi]);
+
+  const fallbackScenario =
+    PSI_SCENARIOS.find((s) => s.id === sourceMode) ?? PSI_SCENARIOS[0];
+
+  const scenario: PsiScenario =
+    sourceMode === 'live'
+      ? liveScenario ?? fallbackScenario
+      : fallbackScenario;
 
   const activeReadings =
     selectedZone === 'national'
@@ -46,23 +84,28 @@ export default function App() {
     URL.revokeObjectURL(url);
   };
 
-  const handleSimulateRefresh = () => {
-    const now = new Date();
-    const formatted = now.toLocaleTimeString('en-SG', {
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      hour12: false,
-    });
-    setLastRefreshedNote(`Preview synced locally at ${formatted} SGT`);
+  const handleRefresh = () => {
+    if (sourceMode === 'live') {
+      loadLivePsi();
+    } else {
+      const now = new Date().toLocaleTimeString('en-SG', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false,
+      });
+      setLastRefreshedNote(`Preview updated at ${now} SGT`);
+    }
   };
+
+  const presetScenarios = PSI_SCENARIOS.filter((s) => s.id !== 'baseline');
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
       <TopBar onExportCsv={handleExportCsv} />
 
       <main className="mx-auto w-full max-w-[1360px] flex-1 space-y-6 px-6 py-7">
-        {/* Overview Header & Workspace Scenario Toolbar */}
+        {/* Overview Header & Data Source Controls */}
         <section id="overview" className="space-y-5">
           <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
             <div className="max-w-2xl">
@@ -71,10 +114,14 @@ export default function App() {
               </h1>
               <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-500">
                 <span className="font-mono tabular-nums text-slate-700">
-                  {scenario.updatedAtSgt}
+                  {isLoadingLive && sourceMode === 'live' && !liveScenario
+                    ? 'Fetching live readings...'
+                    : scenario.updatedAtSgt}
                 </span>
                 <span aria-hidden="true">·</span>
-                <span>5 Regional Monitoring Zones</span>
+                <span>
+                  {sourceMode === 'live' ? 'data.gov.sg Real-Time Feed' : 'Simulated Haze Scenario'}
+                </span>
                 <span aria-hidden="true">·</span>
                 <span className={`font-semibold ${nationalBand.textClass}`}>
                   <span aria-hidden="true" className="mr-1">
@@ -94,20 +141,31 @@ export default function App() {
               </p>
             </div>
 
-            {/* Interactive Frontend Preview Controls */}
+            {/* Live Feed vs Scenario Presets */}
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               <div
                 role="group"
-                aria-label="Haze scenario preset"
+                aria-label="Data source and scenario selector"
                 className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-white p-1"
               >
-                {PSI_SCENARIOS.map((item) => {
-                  const isActive = item.id === scenario.id;
+                <button
+                  type="button"
+                  onClick={() => setSourceMode('live')}
+                  className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                    sourceMode === 'live'
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                  }`}
+                >
+                  {liveScenario ? `Live (${liveScenario.national.psi24hr} PSI)` : 'Live Feed'}
+                </button>
+                {presetScenarios.map((item) => {
+                  const isActive = sourceMode === item.id;
                   return (
                     <button
                       key={item.id}
                       type="button"
-                      onClick={() => setScenarioId(item.id)}
+                      onClick={() => setSourceMode(item.id)}
                       className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                         isActive
                           ? 'bg-slate-900 text-white'
@@ -122,11 +180,15 @@ export default function App() {
 
               <button
                 type="button"
-                onClick={handleSimulateRefresh}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 whitespace-nowrap shrink-0 transition-colors hover:bg-slate-50 cursor-pointer"
+                onClick={handleRefresh}
+                disabled={isLoadingLive && sourceMode === 'live'}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 whitespace-nowrap shrink-0 transition-colors hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
               >
-                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Refresh</span>
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${isLoadingLive && sourceMode === 'live' ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+                <span>{isLoadingLive && sourceMode === 'live' ? 'Syncing' : 'Refresh'}</span>
               </button>
 
               <button
@@ -135,10 +197,29 @@ export default function App() {
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 whitespace-nowrap shrink-0 transition-colors hover:bg-slate-50 cursor-pointer"
               >
                 <Code2 className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>API Schema</span>
+                <span>API Status</span>
               </button>
             </div>
           </div>
+
+          {/* Non-blocking Live Feed Error Banner with Retry */}
+          {sourceMode === 'live' && liveError && (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-xs text-amber-900"
+            >
+              <span>
+                <strong>Live feed notice:</strong> {liveError} Showing baseline reference values.
+              </span>
+              <button
+                type="button"
+                onClick={loadLivePsi}
+                className="rounded-md border border-amber-300 bg-white px-3 py-1 font-medium text-amber-900 hover:bg-amber-100 cursor-pointer"
+              >
+                Retry /api/psi
+              </button>
+            </div>
+          )}
 
           {/* 5-Region Quick-Select Telemetry Strip */}
           <div
@@ -189,11 +270,7 @@ export default function App() {
                       >
                         {region.current.psi24hr}
                       </span>
-                      <span
-                        className={`font-mono text-[11px] ${
-                          isSelected ? 'text-slate-400' : 'text-slate-400'
-                        }`}
-                      >
+                      <span className="font-mono text-[11px] text-slate-400">
                         PSI
                       </span>
                     </div>
@@ -274,7 +351,7 @@ export default function App() {
       <footer className="border-t border-slate-200 bg-white">
         <div className="mx-auto flex max-w-[1360px] flex-wrap items-center justify-between gap-4 px-6 py-4 text-xs text-slate-500">
           <span>
-            SG HazeWatch · Built to NEA 24-hr PSI &amp; 1-hr PM2.5 reporting standards
+            SG HazeWatch · Live data via data.gov.sg /api/psi · NEA 24-hr PSI standards
           </span>
           <div className="flex items-center gap-4">
             <button
@@ -282,7 +359,7 @@ export default function App() {
               onClick={() => setIsApiModalOpen(true)}
               className="hover:text-slate-900 underline underline-offset-2 cursor-pointer"
             >
-              API Integration Contract
+              Serverless API Status
             </button>
             <button
               type="button"
